@@ -2,3 +2,8 @@ log.txt
 .venv/
 __pycache__/
 *.py[cod]
+logs/
+.pytest_cache/
+.coverage
+htmlcov/
+*.tmp

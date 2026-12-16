@@ -115,3 +115,15 @@ def test_deleted_pdf_link_fails_run_and_preserves_published_feed(tmp_path):
         assert exc.value.code == 1
     assert output.read_text() == "previous valid calendar"
     assert path.read_bytes() == previous_cache
+
+
+def test_legacy_cache_loads_and_migrates_to_data_directory(tmp_path):
+    previous = tmp_path / "celt_pdf_cache.json"
+    entries = {"2027": {"marker": "verified data retained"}}
+    previous.write_text(json.dumps({"schema_version": 1, "academic_years": entries}))
+    current = tmp_path / "data" / "celt_pdf_cache.json"
+    cache = PdfCache(current, fallback_path=previous)
+    assert cache.entries == entries
+    cache.save()
+    assert PdfCache(current).entries == entries
+    assert previous.exists()

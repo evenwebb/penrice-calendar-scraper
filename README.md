@@ -32,7 +32,7 @@ cd penrice-calendar-scraper
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-python3 generate_ics.py
+python3 -m penrice_calendar
 ```
 
 ✅ Output file: `penrice.ics`
@@ -67,16 +67,24 @@ pip install -r requirements.txt
 ## 🚀 Usage
 
 ```bash
-python3 generate_ics.py
+python3 -m penrice_calendar
 ```
 
-The script fetches term dates and writes `penrice.ics` to the repository root.
+The script fetches term dates and writes identical feeds to `penrice.ics` and `docs/penrice.ics`. The original `python3 generate_ics.py` command still works.
 
 ---
 
+## Project layout
+
+- `penrice_calendar/`: scraper, school PDF parser and verified extraction cache logic.
+- `data/`: verified source cache, retained across runs.
+- `docs/`: GitHub Pages index and subscription feed.
+- `tests/`: regression tests and source fixtures. Run `python -m pytest`.
+- `penrice.ics`: unchanged raw subscription path.
+
 ## ⚙️ Configuration
 
-Settings are defined near the top of `generate_ics.py`.
+Settings are defined near the top of `penrice_calendar/scraper.py`.
 
 | Option | Default | Description |
 |---|---|---|
@@ -88,7 +96,7 @@ Settings are defined near the top of `generate_ics.py`.
 | `DEFAULT_TIMEOUT` | `60` | HTTP timeout in seconds. |
 | `INITIAL_RETRY_DELAY` | `1` | Initial retry backoff delay in seconds. |
 | `OUTPUT_FILENAME` | `penrice.ics` | Output calendar file path/name. |
-| `LOG_FILENAME` | `log.txt` | Log file for scraper errors and warnings. |
+| `LOG_FILENAME` | `logs/penrice.log` | Log file for scraper errors and warnings. |
 | `CALENDAR_PREFIX` | `Penrice` | Prefix for generated event titles. |
 | `CALENDAR_TIMEZONE` | `Europe/London` | Timezone used in calendar metadata. |
 
@@ -101,7 +109,7 @@ This repo includes `.github/workflows/scrape.yml`:
 - `⏰` Runs daily at `11:00 UTC`
 - `🖱️` Supports manual runs (`workflow_dispatch`)
 - `🔁` Retries scraper runs before failing (`SCRAPER_RUN_ATTEMPTS`, default `2`)
-- `📝` Commits `penrice.ics` only when output changes
+- `📝` Commits updated feeds, the Pages index and verified PDF cache only when outputs change
 - `🚨` Optionally opens or updates a GitHub issue on failure (`CREATE_FAILURE_ISSUE=true`)
 
 Configure these repository secrets if needed:
@@ -150,7 +158,7 @@ Use the raw GitHub `.ics` URL as a subscription URL:
 ## 🛠️ Troubleshooting
 
 - `🧱` If no events are generated, verify the source site structure has not changed.
-- `📜` Check `log.txt` for parsing errors.
+- `📜` Check `logs/penrice.log` for parsing errors.
 - `🔁` If workflow runs fail intermittently, increase `SCRAPER_RUN_ATTEMPTS`.
 
 ---
@@ -170,4 +178,4 @@ Use the raw GitHub `.ics` URL as a subscription URL:
 
 Each live run checks the school's published term-date text against the linked CELT academic calendar PDFs, including every teaching weekday, INSET day and closed weekday, and the official England and Wales bank holiday list. Missing INSET and bank-holiday dates confirmed by those sources are included; summer breaks are included only through the published August calendar. Conflicting or unreadable sources cause a failed run instead of overwriting the calendar with unverified dates. The PDF grids must have recognisable weekday headings, cell colours and matching published teaching/INSET totals.
 
-Successful PDF extractions are persisted in `celt_pdf_cache.json` with the source URL, PDF SHA-256, parser SHA-256 and an extraction checksum. Each run still fetches the current PDF bytes and checks their hash; an unchanged PDF uses the verified extraction instead of reopening the grid. A missing or unrecognisable current/future PDF fails the run and preserves the last published feed and cache. Past academic years are retained in the cache, and Git history records any validated changes to their extracted dates. The cache is updated only after reconciliation with the current website and bank holidays.
+Successful PDF extractions are persisted in `data/celt_pdf_cache.json` with the source URL, PDF SHA-256, parser SHA-256 and an extraction checksum. Each run still fetches the current PDF bytes and checks their hash; an unchanged PDF uses the verified extraction instead of reopening the grid. A missing or unrecognisable current/future PDF fails the run and preserves the last published feed and cache. Past academic years are retained in the cache, and Git history records any validated changes to their extracted dates. The cache is updated only after reconciliation with the current website and bank holidays.
