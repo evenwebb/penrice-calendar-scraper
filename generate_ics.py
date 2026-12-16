@@ -249,6 +249,45 @@ def _should_skip_line(line: str) -> bool:
     return lower_line.startswith(skip_prefixes)
 
 
+def extract_celt_lines(content: Tag) -> list[str]:
+    """Normalise the school's published heading/list format for the date parser."""
+    lines = []
+    for heading in content.find_all("h5"):
+        if heading.get_text(" ", strip=True).strip().lower() not in (
+            "autumn term", "spring term", "summer term"
+        ):
+            continue
+        items = heading.find_next_sibling()
+        if not items or items.name != "ul":
+            continue
+        for item in items.find_all("li", recursive=False):
+            text = " ".join(item.stripped_strings)
+            text = " ".join(text.split())
+            pair = re.fullmatch(
+                r"(Half term |Easter holidays )?(\d{1,2})(?: ([A-Za-z]+))? to "
+                r"(\d{1,2}) ([A-Za-z]+) (\d{4})", text, flags=re.IGNORECASE,
+            )
+            if pair:
+                label, day_a, month_a, day_b, month_b, year = pair.groups()
+                start = f"{day_a} {month_a or month_b} {year}"
+                end = f"{day_b} {month_b} {year}"
+                if label:
+                    lines.append(f"{start} - {end} {label.strip().title()}")
+                else:
+                    lines += [f"{start} Term Begins", f"{end} Final Day of Term"]
+                continue
+            inset = re.fullmatch(
+                r"INSET days?: ((?:\d{1,2}, *)*\d{1,2}) ([A-Za-z]+) (\d{4})",
+                text, flags=re.IGNORECASE,
+            )
+            if inset:
+                days, month, year = inset.groups()
+                lines.extend(f"{day.strip()} {month} {year} INSET Day" for day in days.split(","))
+            else:
+                raise ValueError(f"Unrecognised published term date: {text}")
+    return lines
+
+
 def extract_lines_from_soup(soup: BeautifulSoup) -> list[str]:
     """
     Extract term-date lines from an already-parsed page (no network).
@@ -263,6 +302,10 @@ def extract_lines_from_soup(soup: BeautifulSoup) -> list[str]:
     if not content:
         logger.warning("Could not find content section on page")
         return lines
+
+    structured = extract_celt_lines(content)
+    if structured:
+        return structured
 
     for paragraph in content.find_all("p"):
         text = paragraph.get_text("\n")
@@ -748,7 +791,15 @@ def infer_holidays(events: list[CalendarEvent]) -> list[CalendarEvent]:
 
             if hol_start <= hol_end:
                 name = guess_holiday_name(hol_start, hol_end)
-                holidays.append(CalendarEvent(hol_start, hol_end, name, False))
+                # Published holiday dates take precedence over the inferred gap.
+                if any("holiday" in row.summary.lower()
+                       and row.start <= hol_end and row.end >= hol_start for row in events):
+                    continue
+                inset_dates = {row.start for row in events if "inset" in row.summary.lower()}
+                while hol_end in inset_dates:
+                    hol_end -= datetime.timedelta(days=1)
+                if hol_start <= hol_end:
+                    holidays.append(CalendarEvent(hol_start, hol_end, name, False))
 
     # Merge adjacent holidays (handles cross-year Christmas breaks)
     holidays.sort(key=lambda e: e.start)
@@ -860,9 +911,7 @@ def generate_ical(events: list[CalendarEvent]) -> str:
         holidays = infer_holidays(events)
         for hev in holidays:
             event_strings.append(make_ics_event(hev.start, hev.end, hev.summary))
-        # INSET day detection (#18): find teacher training days before term starts
-        for iev in infer_inset_days(events, holidays):
-            event_strings.append(make_ics_event(iev.start, iev.end, iev.summary))
+        # Use only published INSET dates, never guess closures from gaps.
 
     ical = (
         ICAL_NEWLINE.join(
@@ -1087,6 +1136,20 @@ def build_index_html(events: list) -> str:
 </html>"""
 
 
+def write_calendar(path: str, content: str) -> None:
+    try:
+        with open(path, encoding="utf-8", newline="") as previous:
+            if re.sub(r"(?m)^DTSTAMP:.*$", "", previous.read()) == re.sub(
+                r"(?m)^DTSTAMP:.*$", "", content
+            ):
+                return
+    except FileNotFoundError:
+        pass
+    with open(path + ".tmp", "w", encoding="utf-8", newline="") as output:
+        output.write(content)
+    os.replace(path + ".tmp", path)
+
+
 def main() -> None:
     """Main entry point for the calendar scraper.
 
@@ -1097,13 +1160,13 @@ def main() -> None:
         if not lines:
             logger.error("No lines extracted from website")
             print("Error: No term dates found on website. Check log.txt for details.")
-            return
+            raise SystemExit(1)
 
         events = process_events(lines)
         if not events:
             logger.error("No events parsed from extracted lines")
             print("Error: No events parsed. Check log.txt for details.")
-            return
+            raise SystemExit(1)
 
         ical_content = generate_ical(events)
 
@@ -1111,12 +1174,13 @@ def main() -> None:
         os.makedirs(OUTPUT_DIR, exist_ok=True)
 
         ics_path = os.path.join(OUTPUT_DIR, OUTPUT_FILENAME)
-        with open(ics_path, "w", encoding="utf-8") as f:
-            f.write(ical_content)
+        html = build_index_html(events)
+        write_calendar(ics_path, ical_content)
+        # Keep the existing raw subscription URL in sync with the Pages feed.
+        write_calendar(OUTPUT_FILENAME, ical_content)
         print(f"Created {ics_path} with term dates events.")
 
         # Generate HTML landing page
-        html = build_index_html(events)
         html_path = os.path.join(OUTPUT_DIR, "index.html")
         with open(html_path, "w", encoding="utf-8") as f:
             f.write(html)
@@ -1124,10 +1188,12 @@ def main() -> None:
 
     except requests.RequestException as e:
         logger.error("Failed to fetch term dates: %s", e)
-        print(f"Error: Failed to fetch term dates. Check log.txt for details.")
+        print("Error: Failed to fetch term dates. Check log.txt for details.")
+        raise SystemExit(1) from e
     except Exception as e:
         logger.error("Unexpected error: %s", e)
-        print(f"Error: An unexpected error occurred. Check log.txt for details.")
+        print("Error: An unexpected error occurred. Check log.txt for details.")
+        raise SystemExit(1) from e
 
 
 if __name__ == "__main__":

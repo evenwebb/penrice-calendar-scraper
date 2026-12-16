@@ -71,7 +71,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ -f penrice.ics ]; then git add penrice.ics; fi
+          git add penrice.ics docs/penrice.ics docs/index.html
           if git diff --staged --quiet; then
             echo "No changes to commit"
             exit 0
