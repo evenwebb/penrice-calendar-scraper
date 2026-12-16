@@ -165,3 +165,7 @@ Use the raw GitHub `.ics` URL as a subscription URL:
 ## 📄 License
 
 [GPL-3.0](LICENSE)
+
+### Source cross-checks
+
+Each live run checks the school's published term-date text against the linked CELT academic calendar PDFs, including every teaching weekday, INSET day and closed weekday, and the official England and Wales bank holiday list. Missing INSET and bank-holiday dates confirmed by those sources are included; summer breaks are included only through the published August calendar. Conflicting or unreadable sources cause a failed run instead of overwriting the calendar with unverified dates. The PDF grids must have recognisable weekday headings, cell colours and matching published teaching/INSET totals.

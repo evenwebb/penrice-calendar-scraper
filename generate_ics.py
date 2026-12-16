@@ -12,10 +12,12 @@ import logging
 import os
 import re
 import time
+from urllib.parse import urljoin, urlparse
 from typing import NamedTuple, Optional
 
 import requests
 from bs4 import BeautifulSoup, Tag
+from celt_pdf import AcademicCalendar, parse_pdf, weekdays
 
 
 # ============================================================================
@@ -366,7 +368,45 @@ def extract_lines() -> list[str]:
         requests.RequestException: If fetching the URL fails
     """
     response = fetch_with_retries(URL)
-    return extract_lines_from_html(response.text)
+    soup = BeautifulSoup(response.text, "html.parser")
+    lines = extract_lines_from_soup(soup)
+    if not lines:
+        return lines
+    parsed = process_events(lines)
+    expected_years = {
+        ev.start.year if ev.start.month >= 9 else ev.start.year - 1
+        for ev in parsed if _is_term_resume_event(ev.summary)
+    }
+    pdfs = {}
+    for link in soup.find_all("a", href=True):
+        label = " ".join(link.get_text(" ", strip=True).split())
+        match = re.search(r"term dates\s+(\d{4})\s*[-–—/]\s*(\d{2}|\d{4})", label, re.I)
+        if not match or "pdf" not in label.lower():
+            continue
+        year = int(match[1])
+        if match[2] not in (str(year + 1), f"{(year + 1) % 100:02}"):
+            raise ValueError(f"Invalid term dates PDF link label: {label}")
+        pdf_url = urljoin(URL, link["href"])
+        if urlparse(pdf_url).hostname != urlparse(URL).hostname:
+            raise ValueError("School calendar PDF link has moved to an unverified domain")
+        if year in pdfs:
+            raise ValueError(f"Duplicate calendar PDF link for {year}")
+        logger.info("Cross-checking the official CELT PDF for %s/%s", year, year + 1)
+        pdfs[year] = parse_pdf(fetch_with_retries(pdf_url).content, year)
+    if not expected_years or set(pdfs) != expected_years:
+        raise ValueError(f"Published term dates and academic calendar PDF years differ: {sorted(expected_years)} vs {sorted(pdfs)}")
+    bank_response = fetch_with_retries("https://www.gov.uk/bank-holidays.json")
+    bank_holidays = {
+        datetime.date.fromisoformat(item["date"])
+        for item in bank_response.json()["england-and-wales"]["events"]
+    }
+    if not bank_holidays:
+        raise ValueError("Official England and Wales bank holiday source has no dates")
+    supplements = reconcile_calendars(parsed, pdfs, bank_holidays)
+    return lines + [
+        f"{ev.start:%d %B %Y} - {ev.end:%d %B %Y} {ev.summary}" if ev.start != ev.end
+        else f"{ev.start:%d %B %Y} {ev.summary}" for ev in supplements
+    ]
 
 
 # ============================================================================
@@ -785,6 +825,65 @@ def _is_end_of_term_for_holiday(summary: str) -> bool:
     return any(f" {phrase} " in s or s.startswith(f"{phrase} ") for phrase in END_OF_TERM_PHRASES)
 
 
+def reconcile_calendars(
+    events: list[CalendarEvent], pdfs: dict[int, AcademicCalendar], bank_holidays: set[datetime.date]
+) -> list[CalendarEvent]:
+    """Check every teaching weekday and supplement only confirmed closure dates.
+
+    The website lists the term boundaries and breaks; the trust PDF confirms
+    every teaching and INSET day. Bank holidays are independently verified.
+    Contradictions stop publication instead of guessing which source is right.
+    """
+    extra: list[CalendarEvent] = []
+    for year, pdf in sorted(pdfs.items()):
+        first = datetime.date(year, 9, 1)
+        last = datetime.date(year + 1, 8, 31)
+        relevant = [ev for ev in events if first <= ev.start <= last]
+        starts = sorted(ev.start for ev in relevant if _is_term_resume_event(ev.summary))
+        ends = sorted(ev.end for ev in relevant if _is_end_of_term_for_holiday(ev.summary))
+        if len(starts) != 3 or len(ends) != 3 or any(s > e for s, e in zip(starts, ends)):
+            raise ValueError(f"Missing term boundaries for academic year {year}")
+        if any(s not in pdf.teaching or e not in pdf.teaching for s, e in zip(starts, ends)):
+            raise ValueError(f"Published term boundary conflicts with CELT PDF for {year}")
+        term_days = set().union(*(weekdays(s, e) for s, e in zip(starts, ends)))
+        website_holidays = set().union(*(weekdays(ev.start, ev.end) for ev in relevant
+            if "holiday" in ev.summary.lower() or "half term" in ev.summary.lower()))
+        website_inset = set().union(*(weekdays(ev.start, ev.end) for ev in relevant if "inset" in ev.summary.lower()))
+        if not website_inset <= pdf.inset:
+            raise ValueError(f"Website INSET dates conflict with CELT PDF for {year}: {sorted(website_inset - pdf.inset)}")
+        if website_holidays & pdf.teaching:
+            raise ValueError(f"Website holiday dates conflict with CELT PDF for {year}: {sorted(website_holidays & pdf.teaching)}")
+        predicted = term_days - website_holidays - pdf.inset - bank_holidays
+        if predicted != pdf.teaching:
+            raise ValueError(f"Teaching weekdays disagree for {year}: "
+                             f"only on website {sorted(predicted - pdf.teaching)}; "
+                             f"only in PDF {sorted(pdf.teaching - predicted)}")
+        for day in sorted(pdf.inset - website_inset):
+            logger.warning("Adding INSET day omitted from website but confirmed by CELT PDF: %s", day)
+            extra.append(CalendarEvent(day, day, "INSET Day"))
+        for day in sorted((term_days & bank_holidays & pdf.closed) - website_holidays):
+            extra.append(CalendarEvent(day, day, "Bank Holiday"))
+        # The final PDF is published only through August. Never guess the next
+        # academic year's first teaching day.
+        summer_start = ends[-1] + datetime.timedelta(days=1)
+        summer_days = weekdays(summer_start, last)
+        if summer_days and summer_days <= pdf.closed and not summer_days <= website_holidays:
+            extra.append(CalendarEvent(summer_start, last, "Summer Holidays"))
+        logger.info("Cross-check passed for %s/%s: %d teaching days, %d INSET", year, year + 1, len(pdf.teaching), len(pdf.inset))
+    # Validate all non-teaching weekdays, not just the terms themselves.
+    complete = events + extra + infer_holidays(events + extra)
+    nonteaching = set().union(*(weekdays(ev.start, ev.end) for ev in complete
+        if any(word in ev.summary.lower() for word in ("holiday", "half term", "inset"))))
+    for year, pdf in pdfs.items():
+        first, last = datetime.date(year, 9, 1), datetime.date(year + 1, 8, 31)
+        actual = {day for day in nonteaching if first <= day <= last}
+        expected = pdf.closed | pdf.inset
+        if actual != expected:
+            raise ValueError(f"Calendar closures disagree with official PDF for {year}: "
+                             f"missing {sorted(expected - actual)}; extra {sorted(actual - expected)}")
+    return extra
+
+
 def infer_holidays(events: list[CalendarEvent]) -> list[CalendarEvent]:
     """
     Infer holiday periods from End of Term and term-start events.
@@ -923,6 +1022,13 @@ def process_events(lines: list[str]) -> list[CalendarEvent]:
     return events
 
 
+def calendar_events(events: list[CalendarEvent]) -> list[CalendarEvent]:
+    combined = list(events) if CREATE_SCRAPED_EVENTS else []
+    if CREATE_HOLIDAY_EVENTS:
+        combined.extend(infer_holidays(events))
+    return sorted(set(combined), key=lambda ev: (ev.start, ev.end, ev.summary))
+
+
 def generate_ical(events: list[CalendarEvent]) -> str:
     """
     Generate iCalendar content from event tuples.
@@ -933,17 +1039,10 @@ def generate_ical(events: list[CalendarEvent]) -> str:
     Returns:
         Complete iCalendar file content
     """
-    event_strings: list[str] = []
-
-    if CREATE_SCRAPED_EVENTS:
-        for ev in events:
-            event_strings.append(make_ics_event(ev.start, ev.end, ev.summary))
-
-    if CREATE_HOLIDAY_EVENTS:
-        holidays = infer_holidays(events)
-        for hev in holidays:
-            event_strings.append(make_ics_event(hev.start, hev.end, hev.summary))
-        # Use only published INSET dates, never guess closures from gaps.
+    event_strings = [
+        make_ics_event(ev.start, ev.end, ev.summary)
+        for ev in calendar_events(events)
+    ]
 
     ical = (
         ICAL_NEWLINE.join(
@@ -1217,7 +1316,7 @@ def main() -> None:
         os.makedirs(OUTPUT_DIR, exist_ok=True)
 
         ics_path = os.path.join(OUTPUT_DIR, OUTPUT_FILENAME)
-        html = build_index_html(events)
+        html = build_index_html(calendar_events(events))
         ical_content = write_calendar(ics_path, ical_content)
         # Preserve exact parity, including DTSTAMP, with the Pages copy.
         write_calendar(OUTPUT_FILENAME, ical_content, retain_timestamps=False)
