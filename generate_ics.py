@@ -252,14 +252,29 @@ def _should_skip_line(line: str) -> bool:
 def extract_celt_lines(content: Tag) -> list[str]:
     """Normalise the school's published heading/list format for the date parser."""
     lines = []
-    for heading in content.find_all("h5"):
-        if heading.get_text(" ", strip=True).strip().lower() not in (
-            "autumn term", "spring term", "summer term"
-        ):
+    seasons = ("autumn term", "spring term", "summer term")
+    term_bounds: dict[int, dict[str, tuple[datetime.date, datetime.date]]] = {}
+    academic_year = None
+    for heading in content.find_all(["h4", "h5"]):
+        title = " ".join(heading.get_text(" ", strip=True).lower().split())
+        if heading.name == "h4":
+            match = re.match(r"(\d{4})\s*[-–—/]\s*(\d{2}|\d{4})\b.*term dates", title)
+            academic_year = int(match[1]) if match else None
+            if academic_year is not None:
+                following = academic_year + 1
+                if match[2] not in (str(following), f"{following % 100:02}"):
+                    raise ValueError(f"Invalid academic year heading: {title}")
+                if academic_year in term_bounds:
+                    raise ValueError(f"Duplicate academic year heading: {title}")
+                term_bounds[academic_year] = {}
             continue
+        if title not in seasons:
+            continue
+        if academic_year is None:
+            raise ValueError(f"Published {title} has no academic year heading")
         items = heading.find_next_sibling()
         if not items or items.name != "ul":
-            continue
+            raise ValueError(f"Missing list for {academic_year} {title}")
         for item in items.find_all("li", recursive=False):
             text = " ".join(item.stripped_strings)
             text = " ".join(text.split())
@@ -271,9 +286,16 @@ def extract_celt_lines(content: Tag) -> list[str]:
                 label, day_a, month_a, day_b, month_b, year = pair.groups()
                 start = f"{day_a} {month_a or month_b} {year}"
                 end = f"{day_b} {month_b} {year}"
+                start_date, end_date = parse_date(start), parse_date(end)
+                expected_year = academic_year if title == seasons[0] else academic_year + 1
+                if not start_date or not end_date or start_date > end_date or int(year) != expected_year:
+                    raise ValueError(f"Invalid dates for {academic_year} {title}: {text}")
                 if label:
                     lines.append(f"{start} - {end} {label.strip().title()}")
                 else:
+                    if title in term_bounds[academic_year]:
+                        raise ValueError(f"Duplicate boundaries for {academic_year} {title}")
+                    term_bounds[academic_year][title] = (start_date, end_date)
                     lines += [f"{start} Term Begins", f"{end} Final Day of Term"]
                 continue
             inset = re.fullmatch(
@@ -282,9 +304,19 @@ def extract_celt_lines(content: Tag) -> list[str]:
             )
             if inset:
                 days, month, year = inset.groups()
-                lines.extend(f"{day.strip()} {month} {year} INSET Day" for day in days.split(","))
+                dates = [f"{day.strip()} {month} {year}" for day in days.split(",")]
+                if any(not parse_date(value) for value in dates):
+                    raise ValueError(f"Invalid INSET dates: {text}")
+                lines.extend(f"{value} INSET Day" for value in dates)
             else:
                 raise ValueError(f"Unrecognised published term date: {text}")
+    for year, terms in term_bounds.items():
+        missing = set(seasons) - terms.keys()
+        if missing:
+            raise ValueError(f"Incomplete published academic year {year}/{year + 1}: missing {', '.join(sorted(missing))}")
+        for earlier, later in zip(seasons, seasons[1:]):
+            if terms[earlier][1] >= terms[later][0]:
+                raise ValueError(f"Overlapping or out-of-order terms for {year}/{year + 1}")
     return lines
 
 
@@ -1136,18 +1168,22 @@ def build_index_html(events: list) -> str:
 </html>"""
 
 
-def write_calendar(path: str, content: str) -> None:
+def write_calendar(path: str, content: str, *, retain_timestamps: bool = True) -> str:
     try:
         with open(path, encoding="utf-8", newline="") as previous:
-            if re.sub(r"(?m)^DTSTAMP:.*$", "", previous.read()) == re.sub(
-                r"(?m)^DTSTAMP:.*$", "", content
+            old_content = previous.read()
+            if old_content == content or (
+                retain_timestamps
+                and re.sub(r"(?m)^DTSTAMP:.*$", "", old_content)
+                == re.sub(r"(?m)^DTSTAMP:.*$", "", content)
             ):
-                return
+                return old_content
     except FileNotFoundError:
         pass
     with open(path + ".tmp", "w", encoding="utf-8", newline="") as output:
         output.write(content)
     os.replace(path + ".tmp", path)
+    return content
 
 
 def main() -> None:
@@ -1168,16 +1204,23 @@ def main() -> None:
             print("Error: No events parsed. Check log.txt for details.")
             raise SystemExit(1)
 
+        if not any(event.end >= datetime.date.today() for event in events):
+            raise ValueError("Only past term dates were extracted; check the school's current schedule")
         ical_content = generate_ical(events)
+        if ("BEGIN:VEVENT" not in ical_content
+                or ical_content.count("BEGIN:VEVENT") != ical_content.count("END:VEVENT")
+                or not ical_content.startswith("BEGIN:VCALENDAR")
+                or not ical_content.rstrip().endswith("END:VCALENDAR")):
+            raise ValueError("Generated calendar is empty or malformed")
 
         # Ensure output directory exists
         os.makedirs(OUTPUT_DIR, exist_ok=True)
 
         ics_path = os.path.join(OUTPUT_DIR, OUTPUT_FILENAME)
         html = build_index_html(events)
-        write_calendar(ics_path, ical_content)
-        # Keep the existing raw subscription URL in sync with the Pages feed.
-        write_calendar(OUTPUT_FILENAME, ical_content)
+        ical_content = write_calendar(ics_path, ical_content)
+        # Preserve exact parity, including DTSTAMP, with the Pages copy.
+        write_calendar(OUTPUT_FILENAME, ical_content, retain_timestamps=False)
         print(f"Created {ics_path} with term dates events.")
 
         # Generate HTML landing page
