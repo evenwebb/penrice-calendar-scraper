@@ -271,7 +271,7 @@
         ]
       },
       "extraction_sha256": "82a48e74e8065c1ecd26d1a45c202a1c32d2df53ef2b46723acc15454bae8591",
-      "parser_sha256": "1ff7964375b78b08a86328f23bef3c59c231e666f8d10ed0a37f3720eebdb07f",
+      "parser_sha256": "8a1c6a8360b9a91ccf9fe02f0dc09455e995816cb9daad5f56225a56f7b36c74",
       "pdf_sha256": "99cacf4a4b490d60331432b6461b288286264a2f081d5982030fe139b7de442b",
       "source_url": "https://www.penriceacademy.org/attachments/download.asp?file=95&type=pdf"
     },
@@ -547,7 +547,7 @@
         ]
       },
       "extraction_sha256": "019f3adb1cfe53967edbbf01c9400461a1ed90b9ca3c4dbe2598c5a67ce1c791",
-      "parser_sha256": "1ff7964375b78b08a86328f23bef3c59c231e666f8d10ed0a37f3720eebdb07f",
+      "parser_sha256": "8a1c6a8360b9a91ccf9fe02f0dc09455e995816cb9daad5f56225a56f7b36c74",
       "pdf_sha256": "cd1a1e6b46ad3de500db95c132febd76c14c946581228502890cca0e64373cb2",
       "source_url": "https://www.penriceacademy.org/attachments/download.asp?file=154&type=pdf"
     }

@@ -47,7 +47,11 @@ def _middle(word, axis: str):
 
 def _month_cells(page, table, year: int, month: int) -> dict[dt.date, str]:
     x0, top, x1, bottom = table.bbox
-    words = [w for w in page.extract_words() if x0 <= _middle(w, "x") <= x1 and top <= _middle(w, "y") <= bottom]
+    words = [
+        w
+        for w in page.extract_words()
+        if x0 <= _middle(w, "x") <= x1 and top <= _middle(w, "y") <= bottom
+    ]
     labels = ("Wk", "Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
     headers = {w["text"]: w for w in words if w["text"] in labels}
     if set(headers) != set(labels):
@@ -71,12 +75,17 @@ def _month_cells(page, table, year: int, month: int) -> dict[dt.date, str]:
             continue
         if day.weekday() != column - 1 or day in cells:
             raise ValueError(f"Incorrect or duplicate weekday in CELT PDF: {day}")
-        colours = {classify_colour(r["non_stroking_color"]) for r in rects
-                   if r["x0"] < x < r["x1"] and r["top"] < y < r["bottom"]} or {"teaching"}
+        colours = {
+            classify_colour(r["non_stroking_color"])
+            for r in rects
+            if r["x0"] < x < r["x1"] and r["top"] < y < r["bottom"]
+        } or {"teaching"}
         if len(colours) != 1:
             raise ValueError(f"Conflicting cell colours in CELT PDF: {day}")
         cells[day] = colours.pop()
-    expected = weekdays(dt.date(year, month, 1), dt.date(year, month, calendar.monthrange(year, month)[1]))
+    expected = weekdays(
+        dt.date(year, month, 1), dt.date(year, month, calendar.monthrange(year, month)[1])
+    )
     if set(cells) != expected:
         raise ValueError(f"Missing weekday cells in CELT PDF for {year}-{month:02}")
     return cells
@@ -87,8 +96,14 @@ def parse_pdf(data: bytes, academic_year: int) -> AcademicCalendar:
     months = set()
     with pdfplumber.open(io.BytesIO(data)) as pdf:
         text = "\n".join(p.extract_text() or "" for p in pdf.pages)
-        heading = re.search(r"CELT Academic Calendar\s+(\d{4})\s*[-–/ ]\s*(\d{2}|\d{4})\b", text, re.I)
-        if not heading or int(heading[1]) != academic_year or heading[2] not in (str(academic_year + 1), f"{(academic_year + 1) % 100:02}"):
+        heading = re.search(
+            r"CELT Academic Calendar\s+(\d{4})\s*[-–/ ]\s*(\d{2}|\d{4})\b", text, re.I
+        )
+        if (
+            not heading
+            or int(heading[1]) != academic_year
+            or heading[2] not in (str(academic_year + 1), f"{(academic_year + 1) % 100:02}")
+        ):
             raise ValueError(f"Wrong academic year in CELT PDF: expected {academic_year}")
         for p in pdf.pages:
             for table in p.find_tables():
@@ -103,11 +118,18 @@ def parse_pdf(data: bytes, academic_year: int) -> AcademicCalendar:
                     raise ValueError(f"Duplicate month in CELT PDF: {year}-{month:02}")
                 months.add((year, month))
                 cells.update(_month_cells(p, table, year, month))
-    expected_months = {(academic_year, m) for m in range(9, 13)} | {(academic_year + 1, m) for m in range(1, 9)}
+    expected_months = {(academic_year, m) for m in range(9, 13)} | {
+        (academic_year + 1, m) for m in range(1, 9)
+    }
     if months != expected_months:
         raise ValueError(f"Incomplete academic calendar PDF for {academic_year}")
-    result = AcademicCalendar(academic_year, *(frozenset(d for d, kind in cells.items() if kind == typ)
-                                               for typ in ("teaching", "inset", "closed")))
+    result = AcademicCalendar(
+        academic_year,
+        *(
+            frozenset(d for d, kind in cells.items() if kind == typ)
+            for typ in ("teaching", "inset", "closed")
+        ),
+    )
     teaching_count = re.search(r"^Teaching Days:\s*(\d+)\s*$", text, re.I | re.M)
     inset_count = re.search(r"^INSET Days:\s*(\d+)\s*$", text, re.I | re.M)
     if not teaching_count or int(teaching_count[1]) != len(result.teaching):

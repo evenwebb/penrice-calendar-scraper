@@ -16,12 +16,16 @@ PARSER_SHA256 = hashlib.sha256(Path(celt_pdf.__file__).read_bytes()).hexdigest()
 
 
 def _digest(data) -> str:
-    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
 
 
 def _encode(calendar: AcademicCalendar) -> dict:
-    return {key: sorted(day.isoformat() for day in getattr(calendar, key))
-            for key in ("teaching", "inset", "closed")}
+    return {
+        key: sorted(day.isoformat() for day in getattr(calendar, key))
+        for key in ("teaching", "inset", "closed")
+    }
 
 
 def _decode(year: int, data: dict) -> AcademicCalendar:
@@ -36,7 +40,13 @@ def _decode(year: int, data: dict) -> AcademicCalendar:
         groups.append(days)
     teaching, inset, closed = groups
     expected = weekdays(dt.date(year, 9, 1), dt.date(year + 1, 8, 31))
-    if not teaching or teaching & inset or teaching & closed or inset & closed or teaching | inset | closed != expected:
+    if (
+        not teaching
+        or teaching & inset
+        or teaching & closed
+        or inset & closed
+        or teaching | inset | closed != expected
+    ):
         raise ValueError("Cached calendar does not partition every weekday")
     return AcademicCalendar(year, teaching, inset, closed)
 
@@ -51,36 +61,54 @@ class PdfCache:
             raw = json.loads(source.read_text(encoding="utf-8"))
         except FileNotFoundError:
             raw = {"schema_version": SCHEMA_VERSION, "academic_years": {}}
-        if not isinstance(raw, dict) or raw.get("schema_version") != SCHEMA_VERSION or not isinstance(raw.get("academic_years"), dict):
+        if (
+            not isinstance(raw, dict)
+            or raw.get("schema_version") != SCHEMA_VERSION
+            or not isinstance(raw.get("academic_years"), dict)
+        ):
             raise ValueError("Unrecognised PDF extraction cache; preserve it for inspection")
         self.entries = raw["academic_years"]
-        if any(not re_full_year(key) or not isinstance(value, dict) for key, value in self.entries.items()):
+        if any(
+            not re_full_year(key) or not isinstance(value, dict)
+            for key, value in self.entries.items()
+        ):
             raise ValueError("Invalid academic year in PDF extraction cache")
 
     def ensure_years_not_lost(self, published_years: set[int], today: dt.date) -> None:
         """Old academic years may disappear, but a live/future one may not."""
         missing = {
-            int(key) for key in self.entries
+            int(key)
+            for key in self.entries
             if dt.date(int(key) + 1, 8, 31) >= today and int(key) not in published_years
         }
         if missing:
-            raise ValueError(f"Previously verified current/future academic year(s) disappeared: {sorted(missing)}; cached dates retained")
+            raise ValueError(
+                f"Previously verified current/future academic year(s) disappeared: {sorted(missing)}; cached dates retained"
+            )
 
     def resolve(self, year: int, url: str, data: bytes) -> AcademicCalendar:
         # Always hash a fresh, successful HTTP response. A missing or invalid
         # PDF must never be replaced silently by an old extraction.
         sha256 = hashlib.sha256(data).hexdigest()
         entry = self.entries.get(str(year), {})
-        if entry.get("pdf_sha256") == sha256 and entry.get("parser_sha256") == PARSER_SHA256 and entry.get("source_url") == url:
+        if (
+            entry.get("pdf_sha256") == sha256
+            and entry.get("parser_sha256") == PARSER_SHA256
+            and entry.get("source_url") == url
+        ):
             try:
                 payload = entry["extraction"]
                 if _digest(payload) != entry["extraction_sha256"]:
                     raise ValueError("Extraction checksum mismatch")
                 calendar = _decode(year, payload)
             except (KeyError, TypeError, ValueError, OverflowError) as exc:
-                log.warning("Cached extraction for %s is invalid; re-parsing current PDF: %s", year, exc)
+                log.warning(
+                    "Cached extraction for %s is invalid; re-parsing current PDF: %s", year, exc
+                )
             else:
-                log.info("PDF SHA-256 unchanged for %s/%s; reused verified extraction", year, year + 1)
+                log.info(
+                    "PDF SHA-256 unchanged for %s/%s; reused verified extraction", year, year + 1
+                )
                 return calendar
         log.info("Parsing new or changed PDF for %s/%s", year, year + 1)
         calendar = celt_pdf.parse_pdf(data, year)
@@ -97,8 +125,14 @@ class PdfCache:
 
     def save(self) -> None:
         """Commit only after every current source and extracted date validates."""
-        content = json.dumps({"schema_version": SCHEMA_VERSION, "academic_years": self.entries},
-                             indent=2, sort_keys=True) + "\n"
+        content = (
+            json.dumps(
+                {"schema_version": SCHEMA_VERSION, "academic_years": self.entries},
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n"
+        )
         try:
             if self.path.read_text(encoding="utf-8") == content:
                 return
@@ -111,4 +145,10 @@ class PdfCache:
 
 
 def re_full_year(value: str) -> bool:
-    return isinstance(value, str) and len(value) == 4 and value.isascii() and value.isdigit() and 1900 <= int(value) <= 9998
+    return (
+        isinstance(value, str)
+        and len(value) == 4
+        and value.isascii()
+        and value.isdigit()
+        and 1900 <= int(value) <= 9998
+    )

@@ -60,10 +60,7 @@ def test_ampersand_two_dates() -> None:
 
 
 def test_three_dates_skipped_with_warning(caplog: pytest.LogCaptureFixture) -> None:
-    line = (
-        "1st January 2026 - 2nd February 2026 - 3rd March 2026 "
-        "Impossible triple range"
-    )
+    line = "1st January 2026 - 2nd February 2026 - 3rd March 2026 Impossible triple range"
     with caplog.at_level("WARNING"):
         evs = parse_event_line(line)
     assert evs == []

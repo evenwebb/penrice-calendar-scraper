@@ -12,15 +12,15 @@ import logging
 import os
 import re
 import time
-from urllib.parse import urljoin, urlparse
-from typing import NamedTuple, Optional
 from pathlib import Path
+from typing import NamedTuple, Optional
+from urllib.parse import urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup, Tag
+
 from .celt_pdf import AcademicCalendar, weekdays
 from .pdf_cache import PdfCache
-
 
 # ============================================================================
 # Configuration
@@ -106,14 +106,11 @@ class CalendarEvent(NamedTuple):
     suppress_half_term_week_expand: bool = False
 
 
-
 # ============================================================================
 # Regular Expressions
 # ============================================================================
 
-DATE_RE = re.compile(
-    r"(?P<day>\d{1,2})(?:st|nd|rd|th)?\s+(?P<month>[A-Za-z]+)\s+(?P<year>\d{4})"
-)
+DATE_RE = re.compile(r"(?P<day>\d{1,2})(?:st|nd|rd|th)?\s+(?P<month>[A-Za-z]+)\s+(?P<year>\d{4})")
 # "Tuesday 1st and Wednesday 2nd September 2026: ..." (two days, one month/year)
 DUAL_DAY_SAME_MONTH_RE = re.compile(
     r"(\d{1,2})(?:st|nd|rd|th)?\s+and\s+\w+\s+(\d{1,2})(?:st|nd|rd|th)?\s+"
@@ -135,10 +132,9 @@ _TITLECASE_PATTERN: Optional[re.Pattern[str]] = (
 # HTTP Utilities
 # ============================================================================
 
+
 def fetch_with_retries(
-    url: str,
-    retries: int = DEFAULT_RETRIES,
-    timeout: int = DEFAULT_TIMEOUT
+    url: str, retries: int = DEFAULT_RETRIES, timeout: int = DEFAULT_TIMEOUT
 ) -> requests.Response:
     """
     Fetch a URL with exponential backoff retry logic.
@@ -239,6 +235,7 @@ def parse_date(text: str) -> Optional[datetime.date]:
 # Web Scraping
 # ============================================================================
 
+
 def _should_skip_line(line: str) -> bool:
     """
     Check if a line should be skipped during scraping.
@@ -288,7 +285,9 @@ def extract_celt_lines(content: Tag) -> list[str]:
             text = " ".join(text.split())
             pair = re.fullmatch(
                 r"(Half term |Easter holidays )?(\d{1,2})(?: ([A-Za-z]+))? to "
-                r"(\d{1,2}) ([A-Za-z]+) (\d{4})", text, flags=re.IGNORECASE,
+                r"(\d{1,2}) ([A-Za-z]+) (\d{4})",
+                text,
+                flags=re.IGNORECASE,
             )
             if pair:
                 label, day_a, month_a, day_b, month_b, year = pair.groups()
@@ -296,7 +295,12 @@ def extract_celt_lines(content: Tag) -> list[str]:
                 end = f"{day_b} {month_b} {year}"
                 start_date, end_date = parse_date(start), parse_date(end)
                 expected_year = academic_year if title == seasons[0] else academic_year + 1
-                if not start_date or not end_date or start_date > end_date or int(year) != expected_year:
+                if (
+                    not start_date
+                    or not end_date
+                    or start_date > end_date
+                    or int(year) != expected_year
+                ):
                     raise ValueError(f"Invalid dates for {academic_year} {title}: {text}")
                 if label:
                     lines.append(f"{start} - {end} {label.strip().title()}")
@@ -308,7 +312,8 @@ def extract_celt_lines(content: Tag) -> list[str]:
                 continue
             inset = re.fullmatch(
                 r"INSET days?: ((?:\d{1,2}, *)*\d{1,2}) ([A-Za-z]+) (\d{4})",
-                text, flags=re.IGNORECASE,
+                text,
+                flags=re.IGNORECASE,
             )
             if inset:
                 days, month, year = inset.groups()
@@ -321,7 +326,9 @@ def extract_celt_lines(content: Tag) -> list[str]:
     for year, terms in term_bounds.items():
         missing = set(seasons) - terms.keys()
         if missing:
-            raise ValueError(f"Incomplete published academic year {year}/{year + 1}: missing {', '.join(sorted(missing))}")
+            raise ValueError(
+                f"Incomplete published academic year {year}/{year + 1}: missing {', '.join(sorted(missing))}"
+            )
         for earlier, later in zip(seasons, seasons[1:]):
             if terms[earlier][1] >= terms[later][0]:
                 raise ValueError(f"Overlapping or out-of-order terms for {year}/{year + 1}")
@@ -381,7 +388,8 @@ def extract_lines() -> list[str]:
     parsed = process_events(lines)
     expected_years = {
         ev.start.year if ev.start.month >= 9 else ev.start.year - 1
-        for ev in parsed if _is_term_resume_event(ev.summary)
+        for ev in parsed
+        if _is_term_resume_event(ev.summary)
     }
     legacy_path = LEGACY_PDF_CACHE_PATH if PDF_CACHE_PATH == DEFAULT_PDF_CACHE_PATH else None
     cache = PdfCache(PDF_CACHE_PATH, fallback_path=legacy_path)
@@ -403,7 +411,9 @@ def extract_lines() -> list[str]:
         logger.info("Cross-checking the official CELT PDF for %s/%s", year, year + 1)
         pdfs[year] = cache.resolve(year, pdf_url, fetch_with_retries(pdf_url).content)
     if not expected_years or set(pdfs) != expected_years:
-        raise ValueError(f"Published term dates and academic calendar PDF years differ: {sorted(expected_years)} vs {sorted(pdfs)}")
+        raise ValueError(
+            f"Published term dates and academic calendar PDF years differ: {sorted(expected_years)} vs {sorted(pdfs)}"
+        )
     bank_response = fetch_with_retries("https://www.gov.uk/bank-holidays.json")
     bank_holidays = {
         datetime.date.fromisoformat(item["date"])
@@ -414,14 +424,17 @@ def extract_lines() -> list[str]:
     supplements = reconcile_calendars(parsed, pdfs, bank_holidays)
     cache.save()
     return lines + [
-        f"{ev.start:%d %B %Y} - {ev.end:%d %B %Y} {ev.summary}" if ev.start != ev.end
-        else f"{ev.start:%d %B %Y} {ev.summary}" for ev in supplements
+        f"{ev.start:%d %B %Y} - {ev.end:%d %B %Y} {ev.summary}"
+        if ev.start != ev.end
+        else f"{ev.start:%d %B %Y} {ev.summary}"
+        for ev in supplements
     ]
 
 
 # ============================================================================
 # Event Parsing
 # ============================================================================
+
 
 def _clean_event_summary(summary: str) -> str:
     """
@@ -480,15 +493,12 @@ def _try_parse_dual_day_same_month(line: str) -> Optional[list[CalendarEvent]]:
         return None
     if start > end:
         start, end = end, start
-    tail = line[match.end():]
+    tail = line[match.end() :]
     summary = _clean_event_summary(tail)
     return [CalendarEvent(start, end, summary, False)]
 
 
-def _parse_single_date_event(
-    line: str,
-    match: re.Match[str]
-) -> list[CalendarEvent]:
+def _parse_single_date_event(line: str, match: re.Match[str]) -> list[CalendarEvent]:
     """
     Parse events with a single date in the line.
 
@@ -505,10 +515,10 @@ def _parse_single_date_event(
         return []
 
     # Check if there's a day range (e.g., "3rd - 5th January")
-    pre = line[:match.start()]
+    pre = line[: match.start()]
     left_part = pre.split("-")[0]
 
-    tail = line[match.end():]
+    tail = line[match.end() :]
     suppress = _suppress_half_term_week_expand_from_tail(tail)
 
     if "-" in pre and not any(month in left_part.lower() for month in MONTH_NAMES):
@@ -517,7 +527,7 @@ def _parse_single_date_event(
             # Validate that the remainder after the day number looks like a
             # clean day-range separator (e.g. "3rd - 5th January") and not
             # some other hyphenated text (e.g. "2024-2025 term").
-            remainder = left_part[day_match.end():].strip()
+            remainder = left_part[day_match.end() :].strip()
             if remainder in ("", "-", " -"):
                 start_day = int(day_match.group(1))
                 start_date = date_from_parts(
@@ -537,10 +547,7 @@ def _parse_single_date_event(
     return [CalendarEvent(end_date, end_date, summary, suppress)]
 
 
-def _parse_multiple_single_dates(
-    line: str,
-    matches: list[re.Match[str]]
-) -> list[CalendarEvent]:
+def _parse_multiple_single_dates(line: str, matches: list[re.Match[str]]) -> list[CalendarEvent]:
     """
     Parse events with multiple individual dates (e.g., "1st Jan & 2nd Jan").
 
@@ -551,7 +558,7 @@ def _parse_multiple_single_dates(
     Returns:
         List of (start_date, end_date, summary) tuples
     """
-    tail = line[matches[-1].end():]
+    tail = line[matches[-1].end() :]
     suppress = _suppress_half_term_week_expand_from_tail(tail)
     summary = _clean_event_summary(tail)
     events: list[CalendarEvent] = []
@@ -566,10 +573,7 @@ def _parse_multiple_single_dates(
     return events
 
 
-def _parse_date_range_event(
-    line: str,
-    matches: list[re.Match[str]]
-) -> list[CalendarEvent]:
+def _parse_date_range_event(line: str, matches: list[re.Match[str]]) -> list[CalendarEvent]:
     """
     Parse events with a date range (e.g., "1st Jan - 5th Jan").
 
@@ -587,7 +591,7 @@ def _parse_date_range_event(
         logger.error("Could not parse date range from line: %s", line)
         return []
 
-    tail = line[matches[-1].end():]
+    tail = line[matches[-1].end() :]
     suppress = _suppress_half_term_week_expand_from_tail(tail)
     summary = _clean_event_summary(tail)
     return [CalendarEvent(start_date, end_date, summary, suppress)]
@@ -641,10 +645,8 @@ def parse_event_line(line: str) -> list[CalendarEvent]:
 # Half Term Processing
 # ============================================================================
 
-def _normalize_half_term_summary(
-    summary: str,
-    start_date: datetime.date
-) -> str:
+
+def _normalize_half_term_summary(summary: str, start_date: datetime.date) -> str:
     """
     Add specific season to generic 'Half Term' summaries.
 
@@ -688,11 +690,7 @@ def _expand_half_term_to_week(
     Returns:
         Tuple of (expanded_start, expanded_end)
     """
-    if (
-        "Half Term" in summary
-        and start_date == end_date
-        and not suppress_week_expand
-    ):
+    if "Half Term" in summary and start_date == end_date and not suppress_week_expand:
         weekday = start_date.weekday()
         if weekday == 0:  # Monday — extend forward to Friday
             week_start = start_date
@@ -713,6 +711,7 @@ def _expand_half_term_to_week(
 # iCalendar Generation
 # ============================================================================
 
+
 def _apply_titlecase(summary: str) -> str:
     """
     Apply Title Case to configured words in the summary.
@@ -731,10 +730,7 @@ def _apply_titlecase(summary: str) -> str:
 def _escape_and_fold_ical_text(text: str, prefix: str = "") -> str:
     """Escape and fold iCalendar text fields per RFC 5545."""
     escaped = (
-        text.replace("\\", "\\\\")
-        .replace(";", r"\;")
-        .replace(",", r"\,")
-        .replace("\n", r"\n")
+        text.replace("\\", "\\\\").replace(";", r"\;").replace(",", r"\,").replace("\n", r"\n")
     )
     full_line = prefix + escaped
     if len(full_line) <= ICAL_LINE_LENGTH:
@@ -743,16 +739,12 @@ def _escape_and_fold_ical_text(text: str, prefix: str = "") -> str:
     result = [full_line[:ICAL_LINE_LENGTH]]
     remaining = full_line[ICAL_LINE_LENGTH:]
     while remaining:
-        result.append(" " + remaining[:ICAL_LINE_LENGTH - 1])
-        remaining = remaining[ICAL_LINE_LENGTH - 1:]
+        result.append(" " + remaining[: ICAL_LINE_LENGTH - 1])
+        remaining = remaining[ICAL_LINE_LENGTH - 1 :]
     return ICAL_NEWLINE.join(result)
 
 
-def make_ics_event(
-    start: datetime.date,
-    end: datetime.date,
-    summary: str
-) -> str:
+def make_ics_event(start: datetime.date, end: datetime.date, summary: str) -> str:
     """
     Generate an iCalendar VEVENT string.
 
@@ -791,6 +783,7 @@ def make_ics_event(
 # ============================================================================
 # Holiday Inference
 # ============================================================================
+
 
 def guess_holiday_name(start: datetime.date, end: datetime.date) -> str:
     """
@@ -836,7 +829,9 @@ def _is_end_of_term_for_holiday(summary: str) -> bool:
 
 
 def reconcile_calendars(
-    events: list[CalendarEvent], pdfs: dict[int, AcademicCalendar], bank_holidays: set[datetime.date]
+    events: list[CalendarEvent],
+    pdfs: dict[int, AcademicCalendar],
+    bank_holidays: set[datetime.date],
 ) -> list[CalendarEvent]:
     """Check every teaching weekday and supplement only confirmed closure dates.
 
@@ -856,20 +851,35 @@ def reconcile_calendars(
         if any(s not in pdf.teaching or e not in pdf.teaching for s, e in zip(starts, ends)):
             raise ValueError(f"Published term boundary conflicts with CELT PDF for {year}")
         term_days = set().union(*(weekdays(s, e) for s, e in zip(starts, ends)))
-        website_holidays = set().union(*(weekdays(ev.start, ev.end) for ev in relevant
-            if "holiday" in ev.summary.lower() or "half term" in ev.summary.lower()))
-        website_inset = set().union(*(weekdays(ev.start, ev.end) for ev in relevant if "inset" in ev.summary.lower()))
+        website_holidays = set().union(
+            *(
+                weekdays(ev.start, ev.end)
+                for ev in relevant
+                if "holiday" in ev.summary.lower() or "half term" in ev.summary.lower()
+            )
+        )
+        website_inset = set().union(
+            *(weekdays(ev.start, ev.end) for ev in relevant if "inset" in ev.summary.lower())
+        )
         if not website_inset <= pdf.inset:
-            raise ValueError(f"Website INSET dates conflict with CELT PDF for {year}: {sorted(website_inset - pdf.inset)}")
+            raise ValueError(
+                f"Website INSET dates conflict with CELT PDF for {year}: {sorted(website_inset - pdf.inset)}"
+            )
         if website_holidays & pdf.teaching:
-            raise ValueError(f"Website holiday dates conflict with CELT PDF for {year}: {sorted(website_holidays & pdf.teaching)}")
+            raise ValueError(
+                f"Website holiday dates conflict with CELT PDF for {year}: {sorted(website_holidays & pdf.teaching)}"
+            )
         predicted = term_days - website_holidays - pdf.inset - bank_holidays
         if predicted != pdf.teaching:
-            raise ValueError(f"Teaching weekdays disagree for {year}: "
-                             f"only on website {sorted(predicted - pdf.teaching)}; "
-                             f"only in PDF {sorted(pdf.teaching - predicted)}")
+            raise ValueError(
+                f"Teaching weekdays disagree for {year}: "
+                f"only on website {sorted(predicted - pdf.teaching)}; "
+                f"only in PDF {sorted(pdf.teaching - predicted)}"
+            )
         for day in sorted(pdf.inset - website_inset):
-            logger.warning("Adding INSET day omitted from website but confirmed by CELT PDF: %s", day)
+            logger.warning(
+                "Adding INSET day omitted from website but confirmed by CELT PDF: %s", day
+            )
             extra.append(CalendarEvent(day, day, "INSET Day"))
         for day in sorted((term_days & bank_holidays & pdf.closed) - website_holidays):
             extra.append(CalendarEvent(day, day, "Bank Holiday"))
@@ -879,18 +889,31 @@ def reconcile_calendars(
         summer_days = weekdays(summer_start, last)
         if summer_days and summer_days <= pdf.closed and not summer_days <= website_holidays:
             extra.append(CalendarEvent(summer_start, last, "Summer Holidays"))
-        logger.info("Cross-check passed for %s/%s: %d teaching days, %d INSET", year, year + 1, len(pdf.teaching), len(pdf.inset))
+        logger.info(
+            "Cross-check passed for %s/%s: %d teaching days, %d INSET",
+            year,
+            year + 1,
+            len(pdf.teaching),
+            len(pdf.inset),
+        )
     # Validate all non-teaching weekdays, not just the terms themselves.
     complete = events + extra + infer_holidays(events + extra)
-    nonteaching = set().union(*(weekdays(ev.start, ev.end) for ev in complete
-        if any(word in ev.summary.lower() for word in ("holiday", "half term", "inset"))))
+    nonteaching = set().union(
+        *(
+            weekdays(ev.start, ev.end)
+            for ev in complete
+            if any(word in ev.summary.lower() for word in ("holiday", "half term", "inset"))
+        )
+    )
     for year, pdf in pdfs.items():
         first, last = datetime.date(year, 9, 1), datetime.date(year + 1, 8, 31)
         actual = {day for day in nonteaching if first <= day <= last}
         expected = pdf.closed | pdf.inset
         if actual != expected:
-            raise ValueError(f"Calendar closures disagree with official PDF for {year}: "
-                             f"missing {sorted(expected - actual)}; extra {sorted(actual - expected)}")
+            raise ValueError(
+                f"Calendar closures disagree with official PDF for {year}: "
+                f"missing {sorted(expected - actual)}; extra {sorted(actual - expected)}"
+            )
     return extra
 
 
@@ -933,8 +956,12 @@ def infer_holidays(events: list[CalendarEvent]) -> list[CalendarEvent]:
             if hol_start <= hol_end:
                 name = guess_holiday_name(hol_start, hol_end)
                 # Published holiday dates take precedence over the inferred gap.
-                if any("holiday" in row.summary.lower()
-                       and row.start <= hol_end and row.end >= hol_start for row in events):
+                if any(
+                    "holiday" in row.summary.lower()
+                    and row.start <= hol_end
+                    and row.end >= hol_start
+                    for row in events
+                ):
                     continue
                 inset_dates = {row.start for row in events if "inset" in row.summary.lower()}
                 while hol_end in inset_dates:
@@ -962,7 +989,9 @@ def infer_holidays(events: list[CalendarEvent]) -> list[CalendarEvent]:
     return merged
 
 
-def infer_inset_days(events: list[CalendarEvent], holidays: list[CalendarEvent]) -> list[CalendarEvent]:
+def infer_inset_days(
+    events: list[CalendarEvent], holidays: list[CalendarEvent]
+) -> list[CalendarEvent]:
     """Detect INSET (teacher training) days from gaps before term starts (#18).
 
     INSET days are typically 1-3 weekdays immediately before a term-resume event
@@ -991,12 +1020,14 @@ def infer_inset_days(events: list[CalendarEvent], holidays: list[CalendarEvent])
         if 1 <= len(inset_days) <= 3:
             inset_days.sort()
             label = f"INSET Day{'s' if len(inset_days) > 1 else ''}"
-            inset_events.append(CalendarEvent(
-                inset_days[0],
-                inset_days[-1],
-                label,
-                False,
-            ))
+            inset_events.append(
+                CalendarEvent(
+                    inset_days[0],
+                    inset_days[-1],
+                    label,
+                    False,
+                )
+            )
 
     return inset_events
 
@@ -1004,6 +1035,7 @@ def infer_inset_days(events: list[CalendarEvent], holidays: list[CalendarEvent])
 # ============================================================================
 # Main Execution
 # ============================================================================
+
 
 def process_events(lines: list[str]) -> list[CalendarEvent]:
     """
@@ -1049,10 +1081,7 @@ def generate_ical(events: list[CalendarEvent]) -> str:
     Returns:
         Complete iCalendar file content
     """
-    event_strings = [
-        make_ics_event(ev.start, ev.end, ev.summary)
-        for ev in calendar_events(events)
-    ]
+    event_strings = [make_ics_event(ev.start, ev.end, ev.summary) for ev in calendar_events(events)]
 
     ical = (
         ICAL_NEWLINE.join(
@@ -1079,13 +1108,21 @@ def generate_ical(events: list[CalendarEvent]) -> str:
 # HTML Landing Page
 # ============================================================================
 
+
 def _html_escape(text: str) -> str:
-    return str(text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+    return (
+        str(text or "")
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
 
 
 def _build_year_overview(events: list) -> str:
     """Generate monthly calendar blocks with colour-coded days."""
     from collections import defaultdict
+
     # Build a map of date -> label/type
     day_map = {}
     for ev in events:
@@ -1109,8 +1146,12 @@ def _build_year_overview(events: list) -> str:
         mon_name = calendar.month_name[month]
         day_markers = ""
         for day, etype in sorted(days, key=lambda x: x[0]):
-            day_markers += f'<span class="ov-day ov-{etype}" title="{mon_name} {day}: {etype}">{day}</span>'
-        blocks.append(f'<div class="ov-month"><div class="ov-month-name">{mon_name} {year}</div><div class="ov-days">{day_markers}</div></div>')
+            day_markers += (
+                f'<span class="ov-day ov-{etype}" title="{mon_name} {day}: {etype}">{day}</span>'
+            )
+        blocks.append(
+            f'<div class="ov-month"><div class="ov-month-name">{mon_name} {year}</div><div class="ov-days">{day_markers}</div></div>'
+        )
     return "\n".join(blocks)
 
 
@@ -1125,7 +1166,6 @@ def build_index_html(events: list) -> str:
     sorted_events = sorted(events, key=lambda e: e.start)
     today = datetime.date.today()
     upcoming = [e for e in sorted_events if e.end >= today]
-    past = [e for e in sorted_events if e.end < today]
 
     def event_type_label(summary: str) -> str:
         s = summary.lower()
@@ -1314,12 +1354,16 @@ def main() -> None:
             raise SystemExit(1)
 
         if not any(event.end >= datetime.date.today() for event in events):
-            raise ValueError("Only past term dates were extracted; check the school's current schedule")
+            raise ValueError(
+                "Only past term dates were extracted; check the school's current schedule"
+            )
         ical_content = generate_ical(events)
-        if ("BEGIN:VEVENT" not in ical_content
-                or ical_content.count("BEGIN:VEVENT") != ical_content.count("END:VEVENT")
-                or not ical_content.startswith("BEGIN:VCALENDAR")
-                or not ical_content.rstrip().endswith("END:VCALENDAR")):
+        if (
+            "BEGIN:VEVENT" not in ical_content
+            or ical_content.count("BEGIN:VEVENT") != ical_content.count("END:VEVENT")
+            or not ical_content.startswith("BEGIN:VCALENDAR")
+            or not ical_content.rstrip().endswith("END:VCALENDAR")
+        ):
             raise ValueError("Generated calendar is empty or malformed")
 
         # Ensure output directory exists

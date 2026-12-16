@@ -2,8 +2,9 @@ import datetime as dt
 from unittest.mock import Mock
 
 import pytest
-from celt_pdf import AcademicCalendar, classify_colour, weekdays, _month_cells
-from generate_ics import CalendarEvent, calendar_events, reconcile_calendars, generate_ical
+
+from celt_pdf import AcademicCalendar, _month_cells, classify_colour, weekdays
+from generate_ics import CalendarEvent, calendar_events, generate_ical, reconcile_calendars
 
 
 def D(value):
@@ -41,7 +42,9 @@ def pdf_calendar():
         ("2028-04-18", "2028-05-26"),
         ("2028-06-05", "2028-07-21"),
     ]
-    teaching = frozenset(set().union(*(weekdays(D(s), D(e)) for s, e in blocks)) - {D("2028-05-01")})
+    teaching = frozenset(
+        set().union(*(weekdays(D(s), D(e)) for s, e in blocks)) - {D("2028-05-01")}
+    )
     inset = frozenset(map(D, ("2027-09-01", "2027-09-02", "2028-01-04")))
     closed = frozenset(weekdays(D("2027-09-01"), D("2028-08-31")) - teaching - inset)
     assert len(teaching) == 190
@@ -67,7 +70,10 @@ def test_missing_half_term_or_wrong_end_date_causes_failure():
     source = [e for e in school_events() if e.summary != "Spring Half Term"]
     with pytest.raises(ValueError, match="Teaching weekdays disagree"):
         reconcile_calendars(source, {2027: pdf_calendar()}, {D("2028-05-01")})
-    source = [e if e.start != D("2028-03-31") else E("2028-03-30", "2028-03-30", "Final Day of Term") for e in school_events()]
+    source = [
+        e if e.start != D("2028-03-31") else E("2028-03-30", "2028-03-30", "Final Day of Term")
+        for e in school_events()
+    ]
     with pytest.raises(ValueError, match="Teaching weekdays disagree"):
         reconcile_calendars(source, {2027: pdf_calendar()}, {D("2028-05-01")})
 
@@ -80,7 +86,7 @@ def test_pdf_does_not_label_an_unconfirmed_closure_as_bank_holiday():
 def test_colour_scheme_is_checked():
     assert classify_colour(None) == "teaching"
     assert classify_colour(0.502) == "closed"
-    assert classify_colour((1, .753, 0)) == "inset"
+    assert classify_colour((1, 0.753, 0)) == "inset"
     with pytest.raises(ValueError, match="Unrecognised"):
         classify_colour((0, 1, 0))
 

@@ -4,8 +4,9 @@ import json
 from unittest.mock import patch
 
 import pytest
-from pdf_cache import PdfCache
 from test_pdf_validation import pdf_calendar
+
+from pdf_cache import PdfCache
 
 YEAR = 2027
 URL = "https://www.penriceacademy.org/attachments/download.asp?file=154&type=pdf"
@@ -49,7 +50,10 @@ def test_changed_pdf_is_reparsed_and_only_saved_after_explicit_verification(tmp_
         parse.assert_called_once_with(b"changed PDF", YEAR)
     assert path.read_bytes() == original  # validation has not yet committed the cache
     cache.save()
-    assert json.loads(path.read_bytes())["academic_years"][str(YEAR)]["pdf_sha256"] == hashlib.sha256(b"changed PDF").hexdigest()
+    assert (
+        json.loads(path.read_bytes())["academic_years"][str(YEAR)]["pdf_sha256"]
+        == hashlib.sha256(b"changed PDF").hexdigest()
+    )
 
 
 def test_unreadable_changed_pdf_never_falls_back_or_replaces_cache(tmp_path):
@@ -86,13 +90,17 @@ def test_corrupted_extraction_is_not_trusted(tmp_path):
 def test_changed_parser_reparses_same_pdf(tmp_path):
     path = tmp_path / "cache.json"
     seeded(path)
-    with patch("pdf_cache.PARSER_SHA256", "new parser"), patch("celt_pdf.parse_pdf", return_value=pdf_calendar()) as parse:
+    with (
+        patch("pdf_cache.PARSER_SHA256", "new parser"),
+        patch("celt_pdf.parse_pdf", return_value=pdf_calendar()) as parse,
+    ):
         assert PdfCache(path).resolve(YEAR, URL, DATA) == pdf_calendar()
         parse.assert_called_once_with(DATA, YEAR)
 
 
 def test_deleted_pdf_link_fails_run_and_preserves_published_feed(tmp_path):
     from unittest.mock import Mock
+
     import generate_ics as scraper
 
     path = tmp_path / "cache.json"
@@ -108,8 +116,11 @@ def test_deleted_pdf_link_fails_run_and_preserves_published_feed(tmp_path):
       <h5>Summer term</h5><ul><li>18 April to 21 July 2028</li></ul>
     </div>
     """
-    with patch.object(scraper, "PDF_CACHE_PATH", path), patch.object(scraper, "OUTPUT_DIR", str(tmp_path)), \
-            patch.object(scraper, "fetch_with_retries", return_value=Mock(text=html)):
+    with (
+        patch.object(scraper, "PDF_CACHE_PATH", path),
+        patch.object(scraper, "OUTPUT_DIR", str(tmp_path)),
+        patch.object(scraper, "fetch_with_retries", return_value=Mock(text=html)),
+    ):
         with pytest.raises(SystemExit) as exc:
             scraper.main()
         assert exc.value.code == 1

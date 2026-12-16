@@ -2,6 +2,7 @@ import datetime
 from unittest.mock import patch
 
 import pytest
+
 import generate_ics as scraper
 
 

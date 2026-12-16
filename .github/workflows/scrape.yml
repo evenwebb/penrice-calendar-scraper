@@ -49,6 +49,11 @@ jobs:
           UV_SYSTEM_PYTHON: 1
         run: uv pip install -r requirements.txt -r requirements-dev.txt
 
+      - name: Check Python formatting and imports
+        run: |
+          ruff format --check generate_ics.py celt_pdf.py pdf_cache.py penrice_calendar tests
+          ruff check generate_ics.py celt_pdf.py pdf_cache.py penrice_calendar tests
+
       - name: Run tests
         run: pytest tests/ -q
 
