@@ -14,10 +14,12 @@ import re
 import time
 from urllib.parse import urljoin, urlparse
 from typing import NamedTuple, Optional
+from pathlib import Path
 
 import requests
 from bs4 import BeautifulSoup, Tag
-from celt_pdf import AcademicCalendar, parse_pdf, weekdays
+from celt_pdf import AcademicCalendar, weekdays
+from pdf_cache import PdfCache
 
 
 # ============================================================================
@@ -44,6 +46,7 @@ CALENDAR_PREFIX = "Penrice"
 PRODID = "-//Penrice Academy//EN"
 OUTPUT_DIR = "docs"
 OUTPUT_FILENAME = "penrice.ics"
+PDF_CACHE_PATH = Path("celt_pdf_cache.json")
 SITE_URL = "https://evenwebb.github.io/penrice-calendar-scraper"
 LOG_FILENAME = "log.txt"
 ICAL_LINE_LENGTH = 75
@@ -377,6 +380,8 @@ def extract_lines() -> list[str]:
         ev.start.year if ev.start.month >= 9 else ev.start.year - 1
         for ev in parsed if _is_term_resume_event(ev.summary)
     }
+    cache = PdfCache(PDF_CACHE_PATH)
+    cache.ensure_years_not_lost(expected_years, datetime.date.today())
     pdfs = {}
     for link in soup.find_all("a", href=True):
         label = " ".join(link.get_text(" ", strip=True).split())
@@ -392,7 +397,7 @@ def extract_lines() -> list[str]:
         if year in pdfs:
             raise ValueError(f"Duplicate calendar PDF link for {year}")
         logger.info("Cross-checking the official CELT PDF for %s/%s", year, year + 1)
-        pdfs[year] = parse_pdf(fetch_with_retries(pdf_url).content, year)
+        pdfs[year] = cache.resolve(year, pdf_url, fetch_with_retries(pdf_url).content)
     if not expected_years or set(pdfs) != expected_years:
         raise ValueError(f"Published term dates and academic calendar PDF years differ: {sorted(expected_years)} vs {sorted(pdfs)}")
     bank_response = fetch_with_retries("https://www.gov.uk/bank-holidays.json")
@@ -403,6 +408,7 @@ def extract_lines() -> list[str]:
     if not bank_holidays:
         raise ValueError("Official England and Wales bank holiday source has no dates")
     supplements = reconcile_calendars(parsed, pdfs, bank_holidays)
+    cache.save()
     return lines + [
         f"{ev.start:%d %B %Y} - {ev.end:%d %B %Y} {ev.summary}" if ev.start != ev.end
         else f"{ev.start:%d %B %Y} {ev.summary}" for ev in supplements
